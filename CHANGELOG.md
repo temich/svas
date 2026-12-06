@@ -1,3 +1,15 @@
+# [4.2.0](https://github.com/temich/svas/compare/v4.1.0...v4.2.0) (2026-12-06)
+
+
+### Bug Fixes
+
+* **reflection:** an entry made again after it was deleted outlives the server's deletion ([a54f773](https://github.com/temich/svas/commit/a54f773d9336455f93e72f097a47898769086d48))
+
+
+### Features
+
+* **reflection:** hold a change the server cannot take, so it holds back nothing else ([457135d](https://github.com/temich/svas/commit/457135d82028ffa095a318f0ea9ceed185218fd0))
+
 # [4.1.0](https://github.com/temich/svas/compare/v4.0.2...v4.1.0) (2026-10-26)
 
 
