@@ -793,6 +793,32 @@ describe('a reflection written on the device', () => {
 		expect(await next(pots.get('a'))).toMatchObject({ title: 'mine', VERSION: 1 })
 	})
 
+	it('should hold a change the server cannot take, send the others, and send it once it is written again', async () => {
+		const { stream } = server({ '': [{ token: 'T1', final: true }], T1: [{ token: 'T2' }], T2: [{ token: 'T3' }], T3: [{ token: 'T4' }] })
+		const { push, sent } = merging()
+		const admits = (change: Push<Pot>) => change.set === null || (change.set.title ?? '').length <= 5
+		const pots = reflection<Pot>({ name: db, stream, push, admits, batch: 1, delay: 60_000 })
+
+		await pots.write('a', { title: 'far too long' })
+		await pots.write('b', { title: 'mine' })
+
+		expect(await pots.sync()).toBeNull()
+		expect(sent).toEqual([[{ id: 'b', base: 0, set: { title: 'mine' } }]])
+		// held, it is answered as written, and nothing waits to be sent
+		expect(titles(await next(pots.query('id'), (value) => Array.isArray(value) && value.length === 2))).toEqual(['a:far too long', 'b:mine'])
+		expect(await next(pots.status, (value) => value !== undefined && value.pending === 0)).toMatchObject({ pending: 0 })
+
+		// a later sync sends nothing of it
+		expect(await pots.sync()).toBeNull()
+		expect(sent.length).toBe(1)
+
+		await pots.write('a', { title: 'short' })
+
+		expect(await pots.sync()).toBeNull()
+		expect(sent.at(-1)).toEqual([{ id: 'a', base: 0, set: { title: 'short' } }])
+		expect(await next(pots.get('a'))).toMatchObject({ title: 'short', VERSION: 1 })
+	})
+
 	it('should tell what waits to be sent, and how the last exchange ended', async () => {
 		const { stream } = empty()
 		const { push, fail } = merging()

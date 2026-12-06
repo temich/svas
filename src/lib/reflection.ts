@@ -1,5 +1,5 @@
 import { readable, writable, type Readable, type Subscriber, type Writable } from 'svelte/store'
-import { open, remove, type Change, type Database, type Indexes, type Meta, type Part, type Push } from './reflection/idb'
+import { open, remove, type Change, type Database, type Indexes, type Meta, type Part, type Push, type Stored } from './reflection/idb'
 import type { Maybe } from './Maybe'
 import type { Comparable } from './sync'
 
@@ -305,15 +305,22 @@ export class Reflection<T extends Comparable> {
     if (db === null) return null
 
     while (true) {
-      const sent = await db.pending<T>(this.options.batch ?? 100)
+      const taken = await db.pending<T>(this.options.batch ?? 100)
 
-      if (sent.length === 0) return null
+      if (taken.length === 0) return null
 
-      const changes: Array<Push<T>> = sent.map((record) => ({
-        id: record.id,
-        base: record.base ?? 0,
-        set: record.removed === true ? null : (record.pending ?? {})
-      }))
+      const proposed = taken.map((record) => ({ record, change: change(record) }))
+      const admits = this.options.admits ?? (() => true)
+      const refused = proposed.filter(({ change }) => !admits(change))
+
+      // what the server could never take is held on the device, so that it holds back nothing else
+      if (refused.length > 0) await db.hold(refused.map(({ record }) => record))
+
+      const sent = proposed.filter(({ change }) => admits(change)).map(({ record }) => record)
+
+      if (sent.length === 0) continue
+
+      const changes: Array<Push<T>> = sent.map(change)
 
       let answered: T[] | Error
 
@@ -532,6 +539,11 @@ export class Reflection<T extends Comparable> {
   }
 }
 
+/** What a stored entry the device wrote sends: the fields, or `null` for a deletion */
+function change<T>(record: Stored<T>): Push<T> {
+  return { id: record.id, base: record.base ?? 0, set: record.removed === true ? null : (record.pending ?? {}) }
+}
+
 export function reflection<T extends Comparable>(options: Options<T>): Reflection<T> {
   return new Reflection(options)
 }
@@ -589,6 +601,14 @@ export interface Options<T> {
    * the next `sync`. Given, the copy is written with `write`, and answers what it holds at once.
    */
   push?: (changes: Array<Push<T>>) => Promise<T[] | Error>
+
+  /**
+   * Whether the server can take a change as it is. One it cannot — a field over what the server
+   * allows — is not sent: it would be refused every time, and hold back every change after it. It
+   * stays on the device, answered as written, and is sent again once it is written again. All are
+   * taken where not given.
+   */
+  admits?: (change: Push<T>) => boolean
 
   /** Whether the copy is exchanged with the server: off, nothing is read or sent. On where not given. */
   sync?: Readable<boolean>

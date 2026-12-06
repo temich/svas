@@ -281,6 +281,8 @@ Options:
 - `bind?: Readable<unknown | null>` — deletes the copy when the bound store is `null`
 - `push?: (changes: Push<T>[]) => Promise<T[] | Error>` — sends what was written on the device;
   given, the copy is written with `write` (see [Written on the device](#written-on-the-device))
+- `admits?: (change: Push<T>) => boolean` — whether the server can take a change as it is; one it
+  cannot is held on the device, unsent, until it is written again
 - `sync?: Readable<boolean>` — whether the copy is exchanged with the server; on where not given
 - `batch?: number` — how many changes a push sends at most, 100 by default
 - `delay?: number` — how long writing pauses before it is pushed, 1000 ms by default
@@ -367,7 +369,9 @@ nodes.status                                       // Readable<{ pending, syncin
   written: what the device wrote stays over it until it is pushed. Written again while a push is on
   its way, an entry keeps the newer write over the state that push answered.
 - A push that fails keeps what was written, and is tried again on the next `sync`; what changed is
-  read all the same. A copy dropped and read again keeps what was written as well.
+  read all the same. A change `admits` says the server cannot take — a field over its limit — is
+  not sent at all, as it would be refused every time and hold back every change after it: it stays
+  on the device, answered as written, and goes once it is written again. A copy dropped and read again keeps what was written as well.
 - `sync: Readable<boolean>` turns the exchange on and off. Off, nothing is read or sent, and the
   copy is the device's alone; turned on, what was written goes, then what changed comes.
 - Queries answer from the copy from the start, whole or not: it is the device's first.

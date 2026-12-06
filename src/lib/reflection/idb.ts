@@ -11,8 +11,11 @@ export interface Stored<T> {
   value?: T
   /** the read that last found it, which a read of the whole collection sweeps by */
   g: number
-  /** what the device wrote and the server has not confirmed: `1` while there is any, as an index wants a key */
-  p?: 1
+  /**
+   * what the device wrote and the server has not confirmed, as an index wants a key: `1` while it
+   * waits to be sent; `2` while it is held, as it cannot be taken as it is, until it is written again
+   */
+  p?: 1 | 2
   /** the server's state under what is pending; absent for an entry the server has never had */
   server?: T
   /** the fields written and not confirmed */
@@ -119,7 +122,7 @@ export class Database {
     const entries = tx.objectStore(ENTRIES)
     const held = (await done(entries.get(id))) as Stored<T> | undefined
     const server = held === undefined ? undefined : serverOf(held)
-    const base = held?.p === 1 ? (held.base ?? 0) : (server?.VERSION ?? 0)
+    const base = held?.p !== undefined ? (held.base ?? 0) : (server?.VERSION ?? 0)
     const stamp = (held?.stamp ?? 0) + 1
     const g = held?.g ?? this.meta.generation
     let after: T | undefined
@@ -171,6 +174,24 @@ export class Database {
     })
 
     return records
+  }
+
+  /**
+   * Holds what was written of these entries: it stays on the device, answered as written, and is
+   * not sent until it is written again. One written again since it was taken to be sent waits to
+   * be sent as it is now.
+   */
+  public async hold<T>(records: Array<Stored<T>>): Promise<void> {
+    const tx = this.db.transaction(ENTRIES, 'readwrite')
+    const entries = tx.objectStore(ENTRIES)
+
+    for (const record of records) {
+      const held = (await done(entries.get(record.id))) as Stored<T> | undefined
+
+      if (held?.p === 1 && held.stamp === record.stamp) entries.put({ ...held, p: 2 } satisfies Stored<T>)
+    }
+
+    await committed(tx)
   }
 
   /**
@@ -370,7 +391,7 @@ export class Database {
   /** Deletes what a read of the whole collection did not find, but what the device wrote and has not pushed. */
   public async sweep<T>(generation: number): Promise<Array<Change<T>>> {
     const tx = this.db.transaction(ENTRIES, 'readwrite')
-    const swept = await sweep<Stored<T>>(tx.objectStore(ENTRIES).index('g'), IDBKeyRange.upperBound(generation, true), (stored) => stored.p !== 1)
+    const swept = await sweep<Stored<T>>(tx.objectStore(ENTRIES).index('g'), IDBKeyRange.upperBound(generation, true), (stored) => stored.p === undefined)
 
     await committed(tx)
 
@@ -381,7 +402,7 @@ export class Database {
   public async clear(meta: Meta): Promise<void> {
     const tx = this.db.transaction([ENTRIES, GONE, META], 'readwrite')
 
-    await sweep<Stored<unknown>>(tx.objectStore(ENTRIES), null, (stored) => stored.p !== 1)
+    await sweep<Stored<unknown>>(tx.objectStore(ENTRIES), null, (stored) => stored.p === undefined)
     tx.objectStore(GONE).clear()
     tx.objectStore(META).put(meta, KEY)
 
@@ -435,7 +456,7 @@ async function sweep<T>(source: IDBIndex | IDBObjectStore, range: IDBKeyRange | 
 
 /** The server's state of a stored entry: under what is pending, or the entry itself where nothing is */
 function serverOf<T>(stored: Stored<T>): T | undefined {
-  return stored.p === 1 ? stored.server : stored.value
+  return stored.p !== undefined ? stored.server : stored.value
 }
 
 /** The entry as it is answered: the server's state, or a blank where there is none, with what is pending over it */
@@ -445,7 +466,7 @@ function view<T>(id: string, server: T | undefined, pending: Partial<T>): T {
 
 /** A new state of the server's taken by a stored entry: what is pending stays over it */
 function settled<T>(held: Stored<T> | undefined, server: T, g: number): Stored<T> {
-  if (held?.p !== 1) return { id: (server as { id: string }).id, value: server, g }
+  if (held?.p === undefined) return { id: (server as { id: string }).id, value: server, g }
 
   const value = held.removed === true ? undefined : view(held.id, server, held.pending ?? {})
 
