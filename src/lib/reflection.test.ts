@@ -670,11 +670,15 @@ describe('a reflection written on the device', () => {
 
 			if (failing !== null) return failing
 
-			return changes.map(({ id, set }) => {
+			return changes.map(({ id, base, set }) => {
 				const before = held[id] ?? { id, VERSION: 0, type: 'green', title: '' }
+				const deleted = before.DELETED !== null && before.DELETED !== undefined
+				// a deletion is final, but to a change from nothing: that makes the entry again
 				const after: Pot = set === null
 					? { ...before, VERSION: before.VERSION + 1, DELETED: 1 }
-					: { ...before, ...set, id, VERSION: before.VERSION + 1 }
+					: deleted && base !== 0
+						? before
+						: { ...before, ...set, id, VERSION: before.VERSION + 1, DELETED: null }
 
 				held[id] = after
 
@@ -864,6 +868,81 @@ describe('a reflection written on the device', () => {
 		expect(await pots.sync()).toBeNull()
 
 		expect(await next(pots.get('a'), (value) => value !== null && (value as Pot).title === 'later')).toMatchObject({ title: 'later' })
+	})
+
+	it('should make an entry again where the server tells of its deletion after the device wrote it again', async () => {
+		const { stream } = server({ '': [{ token: 'T1', final: true }], T1: [{ token: 'T2' }], T2: [{ token: 'T3' }], T3: [{ token: 'T4' }] })
+		const { push, sent } = merging()
+		const pots = reflection<Pot>({ name: db, stream, push, delay: 60_000 })
+
+		await pots.write('a', { title: 'mine', type: 'green' })
+		expect(await pots.sync()).toBeNull()
+		await pots.write('a', null)
+		expect(await pots.sync()).toBeNull()
+
+		// undone: the device writes it again, and then hears of the deletion it made
+		await pots.write('a', { title: 'mine', type: 'green' })
+		await pots.apply({ ...pot('a', 2), DELETED: 1 })
+		await pots.apply({ removed: 'a', VERSION: 2 })
+
+		expect(titles(await next(pots.query('id')))).toEqual(['a:mine'])
+		expect(await pots.sync()).toBeNull()
+		expect(sent.at(-1)).toEqual([{ id: 'a', base: 0, set: { title: 'mine', type: 'green' } }])
+		expect(await next(pots.get('a'))).toMatchObject({ title: 'mine', VERSION: 3, DELETED: null })
+	})
+
+	it('should make an entry again where it was written again while its deletion was on its way', async () => {
+		const { stream } = empty()
+		const { push: merge, sent } = merging()
+		const device: { pots?: ReturnType<typeof reflection<Pot>> } = {}
+
+		const push = async (changes: Array<Push<Pot>>) => {
+			if (changes.some(({ set }) => set === null)) await device.pots?.write('a', { title: 'mine', type: 'green' })
+
+			return await merge(changes)
+		}
+
+		const pots = reflection<Pot>({ name: db, stream, push, delay: 60_000 })
+
+		device.pots = pots
+
+		await pots.write('a', { title: 'mine', type: 'green' })
+		expect(await pots.sync()).toBeNull()
+		await pots.write('a', null)
+		expect(await pots.sync()).toBeNull()
+
+		expect(sent.at(-1)).toEqual([{ id: 'a', base: 0, set: { title: 'mine', type: 'green' } }])
+		expect(await next(pots.get('a'))).toMatchObject({ title: 'mine', VERSION: 3, DELETED: null })
+	})
+
+	it('should make an entry again where it was written again after the server told of its deletion, before the push answered', async () => {
+		const { stream } = empty()
+		const { push: merge, sent } = merging()
+		const device: { pots?: ReturnType<typeof reflection<Pot>> } = {}
+
+		// the server tells of the deletion before its push answers, and the device writes it again between
+		const push = async (changes: Array<Push<Pot>>) => {
+			const answered = await merge(changes)
+
+			if (changes.some(({ set }) => set === null)) {
+				await device.pots?.apply({ ...pot('a', 2), DELETED: 1 })
+				await device.pots?.write('a', { title: 'mine', type: 'green' })
+			}
+
+			return answered
+		}
+
+		const pots = reflection<Pot>({ name: db, stream, push, delay: 60_000 })
+
+		device.pots = pots
+
+		await pots.write('a', { title: 'mine', type: 'green' })
+		expect(await pots.sync()).toBeNull()
+		await pots.write('a', null)
+		expect(await pots.sync()).toBeNull()
+
+		expect(sent.at(-1)).toEqual([{ id: 'a', base: 0, set: { title: 'mine', type: 'green' } }])
+		expect(await next(pots.get('a'))).toMatchObject({ title: 'mine', VERSION: 3, DELETED: null })
 	})
 
 	it('should keep what was written when the copy is read again from the start', async () => {
