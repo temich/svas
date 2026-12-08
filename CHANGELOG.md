@@ -1,3 +1,10 @@
+## [4.2.1](https://github.com/temich/svas/compare/v4.2.0...v4.2.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* **reflection:** a deletion of an entry made on the device goes to the server once the entry was sent ([2004d01](https://github.com/temich/svas/commit/2004d016d33105c6263afdb2051b9b7f737c9d26))
+
 # [4.2.0](https://github.com/temich/svas/compare/v4.1.0...v4.2.0) (2026-12-06)
 
 
