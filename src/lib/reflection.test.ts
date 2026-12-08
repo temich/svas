@@ -779,6 +779,69 @@ describe('a reflection written on the device', () => {
 		expect(ids(await next(pots.query('id')))).toEqual([])
 	})
 
+	it('should push the deletion of an entry made on the device while its making was on its way', async () => {
+		const { stream } = empty()
+		const { push: merge, sent, held } = merging()
+		const device: { pots?: ReturnType<typeof reflection<Pot>> } = {}
+
+		// the device deletes the entry while the server is taking the push that makes it
+		let deleting = true
+
+		const push = async (changes: Array<Push<Pot>>) => {
+			const answered = await merge(changes)
+
+			if (deleting) {
+				deleting = false
+				await device.pots?.write('a', null)
+			}
+
+			return answered
+		}
+
+		const pots = reflection<Pot>({ name: db, stream, push, delay: 60_000 })
+
+		device.pots = pots
+
+		await pots.write('a', { title: 'draft' })
+		expect(await pots.sync()).toBeNull()
+		expect(ids(await next(pots.query('id')))).toEqual([])
+
+		expect(await pots.sync()).toBeNull()
+		expect(sent).toEqual([[{ id: 'a', base: 0, set: { title: 'draft' } }], [{ id: 'a', base: 1, set: null }]])
+		expect(held.a).toMatchObject({ DELETED: 1 })
+		expect(ids(await next(pots.query('id')))).toEqual([])
+	})
+
+	it('should push the deletion of an entry made on the device whose making was sent, and not answered', async () => {
+		const { stream } = empty()
+		const { push: merge, sent, held } = merging()
+
+		// the server takes the push, and its answer is lost on the way
+		let losing = true
+
+		const push = async (changes: Array<Push<Pot>>) => {
+			const answered = await merge(changes)
+
+			if (!losing) return answered
+
+			losing = false
+
+			return new Error('lost')
+		}
+
+		const pots = reflection<Pot>({ name: db, stream, push, delay: 60_000 })
+
+		await pots.write('a', { title: 'draft' })
+		expect(await pots.sync()).toBeInstanceOf(Error)
+
+		await pots.write('a', null)
+		expect(await pots.sync()).toBeNull()
+
+		expect(sent.at(-1)).toEqual([{ id: 'a', base: 0, set: null }])
+		expect(held.a).toMatchObject({ DELETED: 1 })
+		expect(ids(await next(pots.query('id')))).toEqual([])
+	})
+
 	it('should keep what was written where a push fails, and send it again', async () => {
 		const { stream } = empty()
 		const { push, sent, fail } = merging()

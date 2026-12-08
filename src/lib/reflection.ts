@@ -324,6 +324,8 @@ export class Reflection<T extends Comparable> {
 
       let answered: T[] | Error
 
+      await db.sending(sent)
+
       try {
         answered = await push(changes)
       } catch (error) {
