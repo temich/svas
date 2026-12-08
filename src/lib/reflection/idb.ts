@@ -28,6 +28,11 @@ export interface Stored<T> {
   stamp?: number
   /** written again after the device deleted it, as an undone deletion is: made again, whatever the server says of the deletion */
   again?: true
+  /**
+   * sent as an entry the server has never had, and not confirmed: the server may have it whether or
+   * not its answer comes, so a deletion of it is sent too, where one of an entry never sent is not
+   */
+  sent?: true
 }
 
 /** A change the device made, as it is pushed: the fields written, or `null` for a deletion */
@@ -129,14 +134,18 @@ export class Database {
     const g = held?.g ?? this.meta.generation
     let after: T | undefined
 
+    // an entry the server may have, as it was sent and not confirmed, is still the server's to delete
+    const sent = server === undefined && held?.sent === true
+
     if (set === null) {
-      if (server === undefined) entries.delete(id)
-      else entries.put({ id, g, p: 1, server, pending: {}, removed: true, base, stamp } satisfies Stored<T>)
+      if (server === undefined && !sent) entries.delete(id)
+      else entries.put({ id, g, p: 1, server, pending: {}, removed: true, base, stamp, ...(sent && { sent }) } satisfies Stored<T>)
     } else {
       const pending = { ...(held?.removed === true ? {} : held?.pending), ...set }
       const record: Stored<T> = { id, value: view(id, server, pending), g, p: 1, server, pending, base, stamp }
 
       if (held?.removed === true || held?.again === true) record.again = true
+      if (sent) record.sent = true
 
       after = record.value
       entries.put(record)
@@ -179,6 +188,27 @@ export class Database {
     })
 
     return records
+  }
+
+  /**
+   * Marks the entries of these records the server has never had as sent: from now on it may have them,
+   * whether or not the answer comes
+   */
+  public async sending<T>(records: Array<Stored<T>>): Promise<void> {
+    if (records.every((record) => record.server !== undefined)) return
+
+    const tx = this.db.transaction(ENTRIES, 'readwrite')
+    const entries = tx.objectStore(ENTRIES)
+
+    for (const record of records) {
+      if (record.server !== undefined) continue
+
+      const held = (await done(entries.get(record.id))) as Stored<T> | undefined
+
+      if (held !== undefined && held.p !== undefined && held.server === undefined && held.sent !== true) entries.put({ ...held, sent: true })
+    }
+
+    await committed(tx)
   }
 
   /**
