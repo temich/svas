@@ -1,3 +1,10 @@
+# [4.3.0](https://github.com/temich/svas/compare/v4.2.1...v4.3.0) (2026-12-09)
+
+
+### Features
+
+* **reflection:** a steady push sends what is written while writing goes on ([8ad420d](https://github.com/temich/svas/commit/8ad420d6a5b74288f13b5bbeeca6df101bafcad1))
+
 ## [4.2.1](https://github.com/temich/svas/compare/v4.2.0...v4.2.1) (2026-12-08)
 
 
