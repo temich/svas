@@ -286,6 +286,7 @@ Options:
 - `sync?: Readable<boolean>` — whether the copy is exchanged with the server; on where not given
 - `batch?: number` — how many changes a push sends at most, 100 by default
 - `delay?: number` — how long writing pauses before it is pushed, 1000 ms by default
+- `steady?: boolean` — push `delay` after the first write not yet pushed, however long writing goes on, instead of once it pauses
 
 The copy is read on the first subscription, and from then on it is kept by what the application
 is told: an event that carries a change is applied, and nothing is read for it. `sync()` reads
