@@ -705,6 +705,27 @@ describe('a reflection written on the device', () => {
 		expect(sent).toEqual([])
 	})
 
+	it('should push what is written while writing goes on, when steady, and only once it pauses otherwise', async () => {
+		const typing = async (steady: boolean) => {
+			const { stream } = empty()
+			const { push, sent } = merging()
+			const pots = reflection<Pot>({ name: `${db}-${steady}`, stream, push, delay: 100, steady })
+			let title = ''
+
+			// a key every 30 ms for 450 ms: it never pauses for as long as `delay`
+			for (let key = 0; key < 15; key++) {
+				title += 'x'
+				await pots.write('a', { title })
+				await new Promise((resolve) => setTimeout(resolve, 30))
+			}
+
+			return sent.length
+		}
+
+		expect(await typing(true)).toBeGreaterThan(0)
+		expect(await typing(false)).toBe(0)
+	})
+
 	it('should push what was written with the VERSION it was written over, and take the answer as the state', async () => {
 		const { stream } = empty()
 		const { push, sent } = merging()

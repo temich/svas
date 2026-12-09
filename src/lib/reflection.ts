@@ -265,11 +265,18 @@ export class Reflection<T extends Comparable> {
     void this.sync()
   }
 
-  /** What was written goes once writing pauses, as a key is held or a list is typed */
+  /**
+   * What was written goes once writing pauses, as a key is held or a list is typed; or, with `steady`,
+   * `delay` after the first write not yet sent, however long the writing goes on
+   */
   private schedule(): void {
     if (!this.enabled) return
 
-    if (this.pushing !== null) clearTimeout(this.pushing)
+    if (this.pushing !== null) {
+      if (this.options.steady === true) return
+
+      clearTimeout(this.pushing)
+    }
 
     this.pushing = setTimeout(() => {
       this.pushing = null
@@ -620,6 +627,12 @@ export interface Options<T> {
 
   /** How long writing pauses before what was written is sent, in milliseconds. */
   delay?: number
+
+  /**
+   * Whether what is written goes `delay` after the first write not yet sent, not once writing pauses:
+   * others see a text as it is typed. Off where not given.
+   */
+  steady?: boolean
 }
 
 /** A key, or bounds of one. */
