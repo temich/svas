@@ -42,6 +42,17 @@ export interface Push<T> {
   set: Partial<T> | null
 }
 
+/** What the device writes of an entry: its fields, or `null` to delete it */
+export type Write<T> = readonly [id: string, set: Partial<T> | null]
+
+/** How many writes go on, where there are many */
+export interface Progress {
+  /** Aborted, nothing of them is written */
+  signal?: AbortSignal
+  /** Told after each, how many are done */
+  onprogress?: (done: number) => void
+}
+
 export interface Meta {
   /** what the next read starts from: `undefined` reads the whole collection */
   token?: string | null
@@ -121,39 +132,74 @@ export class Database {
   }
 
   /**
-   * Writes fields of an entry, or deletes it, on the device: what is written stays over the
-   * server's state until a push confirms it. An entry the server has never had, deleted, is gone.
+   * Writes fields of entries, or deletes them, on the device, as one transaction, in their order: all
+   * of them, or, stopped by `signal`, none, `null`. What is written stays over the server's state
+   * until a push confirms it. An entry the server has never had, deleted, is gone.
    */
-  public async write<T extends Comparable>(id: string, set: Partial<T> | null): Promise<Array<Change<T>>> {
+  public async write<T extends Comparable>(writes: Iterable<Write<T>>, { signal, onprogress }: Progress = {}): Promise<Array<Change<T>> | null> {
     const tx = this.db.transaction(ENTRIES, 'readwrite')
     const entries = tx.objectStore(ENTRIES)
-    const held = (await done(entries.get(id))) as Stored<T> | undefined
+    const changes: Array<Change<T>> = []
+    // told of before anything else is awaited: an abort is no rejection left to nobody
+    const end = committed(tx).then(() => null, (error: unknown) => ({ error }))
+
+    try {
+      for (const [id, set] of writes) {
+        if (signal?.aborted === true) break
+
+        const held = (await done(entries.get(id))) as Stored<T> | undefined
+
+        changes.push(this.over(entries, id, set, held))
+        onprogress?.(changes.length)
+      }
+
+      if (signal?.aborted === true) tx.abort()
+    } catch (error) {
+      // what was written before goes too: aborted by the browser already, there is nothing to abort
+      try {
+        tx.abort()
+      } catch {
+        // it is over
+      }
+
+      await end
+
+      throw error
+    }
+
+    const failed = await end
+
+    if (signal?.aborted === true && failed !== null) return null
+    if (failed !== null) throw failed.error
+
+    return changes
+  }
+
+  /** Writes one entry over what is held of it, within a transaction */
+  private over<T extends Comparable>(entries: IDBObjectStore, id: string, set: Partial<T> | null, held: Stored<T> | undefined): Change<T> {
     const server = held === undefined ? undefined : serverOf(held)
     const base = held?.p !== undefined ? (held.base ?? 0) : (server?.VERSION ?? 0)
     const stamp = (held?.stamp ?? 0) + 1
     const g = held?.g ?? this.meta.generation
-    let after: T | undefined
-
     // an entry the server may have, as it was sent and not confirmed, is still the server's to delete
     const sent = server === undefined && held?.sent === true
 
     if (set === null) {
       if (server === undefined && !sent) entries.delete(id)
       else entries.put({ id, g, p: 1, server, pending: {}, removed: true, base, stamp, ...(sent && { sent }) } satisfies Stored<T>)
-    } else {
-      const pending = { ...(held?.removed === true ? {} : held?.pending), ...set }
-      const record: Stored<T> = { id, value: view(id, server, pending), g, p: 1, server, pending, base, stamp }
 
-      if (held?.removed === true || held?.again === true) record.again = true
-      if (sent) record.sent = true
-
-      after = record.value
-      entries.put(record)
+      return { id, before: held?.value }
     }
 
-    await committed(tx)
+    const pending = { ...(held?.removed === true ? {} : held?.pending), ...set }
+    const record: Stored<T> = { id, value: view(id, server, pending), g, p: 1, server, pending, base, stamp }
 
-    return [{ id, before: held?.value, after }]
+    if (held?.removed === true || held?.again === true) record.again = true
+    if (sent) record.sent = true
+
+    entries.put(record)
+
+    return { id, before: held?.value, after: record.value }
   }
 
   /** How many entries hold what the device wrote and the server has not confirmed */

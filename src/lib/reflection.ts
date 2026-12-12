@@ -1,5 +1,5 @@
 import { readable, writable, type Readable, type Subscriber, type Writable } from 'svelte/store'
-import { open, remove, type Change, type Database, type Indexes, type Meta, type Part, type Push, type Stored } from './reflection/idb'
+import { open, remove, type Change, type Database, type Indexes, type Meta, type Part, type Progress, type Push, type Stored, type Write } from './reflection/idb'
 import type { Maybe } from './Maybe'
 import type { Comparable } from './sync'
 
@@ -8,6 +8,9 @@ export const expired: unique symbol = Symbol('expired')
 
 /** Fields that are the server's, which a copy moved into another does not carry over as written */
 const SYSTEM = new Set(['id', 'VERSION', 'CREATED', 'UPDATED', 'DELETED', 'REGION'])
+
+/** More changes than this are not told one by one: every query is read again */
+const MANY = 100
 
 /**
  * A copy of a collection a server streams, kept in IndexedDB and kept current. It reads the
@@ -86,17 +89,34 @@ export class Reflection<T extends Comparable> {
    * once, and they go to the server while `sync` is on. An entry the copy does not hold is made.
    */
   public async write(id: string, set: Partial<T> | null): Promise<void> {
+    await this.writeAll([[id, set]])
+  }
+
+  /**
+   * Writes many entries as `write` does each, in their order, as one: all of them are kept, or none.
+   * Queries are read once, after the last, where `write` in a loop reads them after every one. Answers
+   * whether they were written: `false` where `signal` stopped them.
+   */
+  public async writeAll(writes: Iterable<Write<T>>, progress?: Progress): Promise<boolean> {
     if (this.options.push === undefined) throw new Error('Reflection: a copy without `push` is not written')
 
     const db = await this.db()
 
-    if (db === null) return
+    if (db === null) return false
 
-    const changes = await db.write<T>(id, set)
+    const changes = await db.write<T>(writes, progress)
 
-    await this.changed({ changes })
-    this.broadcast({ changes })
+    if (changes === null) return false
+    if (changes.length === 0) return true
+
+    // past a few, what changed takes longer to tell than to read again
+    const message: Message<T> = changes.length > MANY ? { all: true } : { changes }
+
+    await this.changed(message)
+    this.broadcast(message)
     this.schedule()
+
+    return true
   }
 
   /**
@@ -108,11 +128,7 @@ export class Reflection<T extends Comparable> {
 
     if (from === null) return
 
-    for (const entry of await from.all<T>()) {
-      const fields = Object.fromEntries(Object.entries(entry).filter(([key]) => !SYSTEM.has(key)))
-
-      await this.write(entry.id, fields as Partial<T>)
-    }
+    await this.writeAll((await from.all<T>()).map((entry) => [entry.id, Object.fromEntries(Object.entries(entry).filter(([key]) => !SYSTEM.has(key))) as Partial<T>]))
 
     await source.clear()
   }
@@ -735,4 +751,4 @@ function available(): boolean {
   return typeof indexedDB !== 'undefined'
 }
 
-export type { Meta, Part, Push }
+export type { Meta, Part, Progress, Push, Write }

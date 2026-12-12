@@ -264,6 +264,7 @@ class Reflection<T extends Comparable> {
   sync(): Promise<Error | null>
   empty(): Promise<void>
   write(id, set: Partial<T> | null): Promise<void>
+  writeAll(writes: Iterable<[id, set]>, { signal?, onprogress? }?): Promise<boolean>
   absorb(source: Reflection<T>): Promise<void>
 }
 ```
@@ -354,6 +355,7 @@ const nodes = reflection<Node>({
 
 await nodes.write(id, { content: 'Milk' })         // the copy answers it at once
 await nodes.write(id, null)                        // a deletion, hidden at once
+await nodes.writeAll([[a, {}], [b, null]])         // many as one: all of them, or none
 await account.absorb(local)                        // the entries of another copy, written into this one
 nodes.status                                       // Readable<{ pending, syncing, synced, error }>
 ```
@@ -361,6 +363,9 @@ nodes.status                                       // Readable<{ pending, syncin
 - `write(id, set)` writes fields of an entry, or deletes it with `null`. The copy answers the
   server's state with what was written over it, at once; an entry the server never had is made, and
   one it never had, deleted, is simply gone.
+- `writeAll(writes, { signal, onprogress })` writes many entries as one: all are kept, or none, where
+  `signal` stops them or one fails, and it answers whether they were. Queries are read once, after
+  the last — `write` in a loop reads them after each, which takes as long as their number squared.
 - What was written goes to `push` once writing pauses (`delay`, a second by default), in batches of
   `batch` (100), and on every `sync`, before what changed is read: each change with `base`, the
   `VERSION` it was written over, and the fields — `null` for a deletion. The server decides; it

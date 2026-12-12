@@ -1054,6 +1054,56 @@ describe('a reflection written on the device', () => {
 		expect(ids(await next(local.query('id'), (value) => Array.isArray(value)))).toEqual([])
 	})
 
+	it('should write many entries as one, its queries read once, and push them', async () => {
+		const { stream } = empty()
+		const { push, sent } = merging()
+		const pots = reflection<Pot>({ name: db, stream, push, delay: 60_000 })
+		const answers: Array<Maybe<Pot[]>> = []
+		const told: number[] = []
+
+		await pots.write('gone', { title: 'gone', type: 'green' })
+
+		const stop = pots.query('id').subscribe((value) => answers.push(value))
+
+		await next(pots.query('id'))
+		answers.length = 0
+
+		const writes = Array.from({ length: 250 }, (_, at) => [`p${String(at).padStart(3, '0')}`, { title: `${at}`, type: 'green' }] as const)
+
+		expect(await pots.writeAll([...writes, ['p000', { title: 'again' }], ['gone', null]], { onprogress: (done) => told.push(done) })).toBe(true)
+		expect(answers).toHaveLength(1)
+		expect(titles(answers[0])).toHaveLength(250)
+		expect(titles(answers[0])?.[0 as never]).toBe('p000:again')
+		expect(told.at(-1)).toBe(252)
+		expect(await pots.sync()).toBeNull()
+		expect(sent.flat().filter(({ id }) => id.startsWith('p'))).toHaveLength(250)
+
+		stop()
+	})
+
+	it('should keep nothing of many writes stopped, or of which one fails', async () => {
+		const { stream } = empty()
+		const { push, sent } = merging()
+		const pots = reflection<Pot>({ name: db, stream, push, sync: writable(false), delay: 60_000 })
+		const stopping = new AbortController()
+
+		await pots.write('a', { title: 'mine', type: 'green' })
+
+		const writes = [['a', { title: 'other' }], ['b', { title: 'b', type: 'green' }], ['c', { title: 'c', type: 'green' }]] as const
+
+		expect(await pots.writeAll(writes, { signal: stopping.signal, onprogress: (done) => done === 2 && stopping.abort() })).toBe(false)
+		expect(titles(await next(pots.query('id')))).toEqual(['a:mine'])
+
+		// what IndexedDB does not take, as a function
+		await expect(pots.writeAll([...writes, ['d', { title: (() => {}) as never }]])).rejects.toThrow()
+		expect(titles(await next(pots.query('id')))).toEqual(['a:mine'])
+
+		// and is written after, as ever
+		expect(await pots.writeAll(writes)).toBe(true)
+		expect(titles(await next(pots.query('id')))).toEqual(['a:other', 'b:b', 'c:c'])
+		expect(sent).toEqual([])
+	})
+
 	it('should refuse a write where it has no push', async () => {
 		const pots = reflection<Pot>({ name: db, stream: async () => expired })
 
