@@ -475,7 +475,30 @@ export class Reflection<T extends Comparable> {
     return await this.database
   }
 
+  /**
+   * Reads a query again, one read at a time: what changes while one is under way is in the one after
+   * it, which every call made meanwhile waits for. A hundred events at once read it twice, not a
+   * hundred times
+   */
   private async run(query: Query<T>): Promise<void> {
+    if (query.running === undefined) {
+      query.running = this.answer(query).finally(() => (query.running = undefined))
+
+      return await query.running
+    }
+
+    query.next ??= query.running
+      .catch(() => {})
+      .then(() => {
+        query.next = undefined
+
+        return this.run(query)
+      })
+
+    await query.next
+  }
+
+  private async answer(query: Query<T>): Promise<void> {
     const db = await this.db()
 
     // a copy written on the device answers what it holds from the start: it is the device's first
@@ -665,6 +688,9 @@ interface Query<T> {
   options?: QueryOptions
   path: string | string[]
   set: Subscriber<Maybe<T[]>>
+  /** the read under way, and the one that follows it */
+  running?: Promise<void>
+  next?: Promise<void>
 }
 
 interface Entry<T> {

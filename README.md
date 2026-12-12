@@ -381,6 +381,8 @@ nodes.status                                       // Readable<{ pending, syncin
 - `sync: Readable<boolean>` turns the exchange on and off. Off, nothing is read or sent, and the
   copy is the device's alone; turned on, what was written goes, then what changed comes.
 - Queries answer from the copy from the start, whole or not: it is the device's first.
+- What changes while a query is being read is read once, after it: a hundred events at once do not
+  read it a hundred times.
 - `absorb(source)` writes the entries of another copy into this one, as written on the device, and
   deletes that copy — what was kept without an account, brought into one.
 - `status` is a store of how the exchange goes: `pending`, how many entries wait to be sent;

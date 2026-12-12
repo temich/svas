@@ -1054,6 +1054,30 @@ describe('a reflection written on the device', () => {
 		expect(ids(await next(local.query('id'), (value) => Array.isArray(value)))).toEqual([])
 	})
 
+	it('should read a query once for what many events at once bring, and answer the last of it', async () => {
+		const { stream } = empty()
+		const { push } = merging()
+		const pots = reflection<Pot>({ name: db, stream, push, sync: writable(false), delay: 60_000 })
+		const answers: Array<Maybe<Pot[]>> = []
+
+		await pots.write('a', { title: 'mine', type: 'green' })
+
+		const stop = pots.query('id').subscribe((value) => answers.push(value))
+
+		await next(pots.query('id'))
+		answers.length = 0
+
+		await Promise.all(
+			Array.from({ length: 100 }, (_, at) => pots.apply({ id: `p${String(at).padStart(3, '0')}`, VERSION: 1, type: 'green', title: `${at}` }))
+		)
+
+		// each is answered once it is told it was taken
+		expect(titles(answers.at(-1) ?? null)).toHaveLength(101)
+		expect(answers.length).toBeLessThan(10)
+
+		stop()
+	})
+
 	it('should write many entries as one, its queries read once, and push them', async () => {
 		const { stream } = empty()
 		const { push, sent } = merging()
