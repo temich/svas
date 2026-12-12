@@ -1,3 +1,15 @@
+# [4.4.0](https://github.com/temich/svas/compare/v4.3.0...v4.4.0) (2026-12-12)
+
+
+### Features
+
+* **reflection:** many entries are written as one ([175ddf5](https://github.com/temich/svas/commit/175ddf5f537246d071ecfbc891da92cfa56dd5df))
+
+
+### Performance Improvements
+
+* **reflection:** many events at once read a query once ([6dc30dd](https://github.com/temich/svas/commit/6dc30ddab77abb5fcc645c793887cf1e71c8421f))
+
 # [4.3.0](https://github.com/temich/svas/compare/v4.2.1...v4.3.0) (2026-12-09)
 
 
