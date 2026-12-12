@@ -213,6 +213,7 @@ const nodes = reflection<Node>({
 
 await nodes.write(id, { content: 'Milk' }) // answered at once; pushed once writing pauses, and on `sync`
 await nodes.write(id, null)                // a deletion
+await nodes.writeAll(writes)               // many as one, `[id, set][]`: never `write` in a loop, which reads every query after each
 await account.absorb(local)                // another copy's entries, written into this one; that copy is deleted
 nodes.status                                // Readable<{ pending, syncing, synced, error }>: the exchange
 ```
